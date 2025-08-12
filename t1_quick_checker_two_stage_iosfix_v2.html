@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T1 Quick Checker（iOS 兼容版 v2）</title>
+<style>
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans TC",Arial;margin:14px;line-height:1.45}
+  h1{font-size:18px;margin:8px 0 12px}
+  .card{border:1px solid #ddd;border-radius:10px;padding:12px;margin:10px 0}
+  .row{display:flex;align-items:center;margin:8px 0;gap:8px}
+  .row label{width:96px}
+  input{flex:1;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:16px}
+  .mono{font-family: ui-monospace, Menlo, Consolas, monospace}
+  .out{white-space:pre-wrap;border:1px dashed #bbb;border-radius:8px;padding:10px;margin-top:8px;font-size:15px;min-height:72px}
+  .pill{display:inline-block;margin-right:8px}
+  button{padding:10px 12px;font-size:16px;border-radius:8px;border:1px solid #aaa;background:#f5f5f5}
+  .btnline{display:flex;gap:10px;margin-top:8px}
+  small{color:#666}
+</style>
+</head>
+<body>
+<h1>⚡️ T1 Quick Checker（兩段式 / iOS 兼容 v2）</h1>
+<div class="card">
+  <div class="row">
+    <label>R 定義</label>
+    <span class="pill"><label><input type="radio" name="rmode" value="close_low" checked> 收-低</label></span>
+    <span class="pill"><label><input type="radio" name="rmode" value="high_low"> 高-低</label></span>
+  </div>
+  <div class="row"><label>實體比例</label><input id="bodyRatio" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" value="0.40" oninput="stage1()"></div>
+  <div class="row"><label>R 下限</label><input id="minR" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" value="20" oninput="stage1()"></div>
+  <div class="row"><label>強K比例</label><input id="strongK" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" value="0.50" oninput="stage1()"></div>
+  <div class="row"><label>紅K tick</label><input id="tick" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" value="1" oninput="stage1()"></div>
+</div>
+
+<div class="card">
+  <h3>第 1 段：輸入 開 / 高 / 低 → 自動顯示 C*</h3>
+  <div class="row"><label>開盤</label><input id="open" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="stage1()" onkeyup="stage1()"></div>
+  <div class="row"><label>最高</label><input id="high" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="stage1()" onkeyup="stage1()"></div>
+  <div class="row"><label>最低</label><input id="low" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="stage1()" onkeyup="stage1()"></div>
+  <div class="row"><label>最小收盤 C*</label><div class="mono" id="cstar">—</div></div>
+  <div class="row"><label>提示</label><div id="tip">輸入開/高/低後自動顯示</div></div>
+  <div class="btnline"><button onclick="stage1()">重新計算（第1段）</button></div>
+  <small>若輸入後沒有自動更新，請點一次「重新計算」。</small>
+</div>
+
+<div class="card">
+  <h3>第 2 段：輸入「實際收盤」→ 自動算 TP/SL（通過硬條件時）</h3>
+  <div class="row"><label>實際收盤</label><input id="close" type="tel" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="stage2()" onkeyup="stage2()"></div>
+
+  <div class="row">
+    <label>模式</label>
+    <span class="pill"><label><input type="radio" name="preset" value="day" checked> 日盤</label></span>
+    <span class="pill"><label><input type="radio" name="preset" value="night"> 夜盤</label></span>
+    <span class="pill"><label><input type="radio" name="preset" value="custom"> 自訂</label></span>
+  </div>
+  <div class="row"><label>TP(日/夜/自)</label><input id="tpDay" type="tel" inputmode="decimal" value="1.8" oninput="stage2()"><input id="tpNight" type="tel" inputmode="decimal" value="1.4" oninput="stage2()"><input id="tpCustom" type="tel" inputmode="decimal" value="1.5" oninput="stage2()"></div>
+  <div class="row"><label>SL(共/自)</label><input id="slShared" type="tel" inputmode="decimal" value="1.2" oninput="stage2()"><input id="slCustom" type="tel" inputmode="decimal" value="1.0" oninput="stage2()"></div>
+
+  <div class="btnline"><button onclick="stage2()">重新計算（第2段）</button></div>
+  <div class="out" id="out">（等待輸入）</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+function norm(s){ if(typeof s!=='string') return NaN; s=s.trim().replace(',', '.'); return parseFloat(s); }
+const val = id => norm($(id).value);
+const fmt = x => isFinite(x)? x.toFixed(2) : "—";
+function rmode(){ return document.querySelector('input[name="rmode"]:checked')?.value || "close_low"; }
+function preset(){ return document.querySelector('input[name="preset"]:checked')?.value || "day"; }
+
+function computeCStar(O,H,L,opts){
+  const {bodyRatio,minR,strongK,tick,rMode}=opts;
+  if([O,H,L].some(v=>!isFinite(v))) return {cStar:null, notes:["請先輸入 開/高/低"]};
+  const range=H-L; if(!(range>0)) return {cStar:null, notes:["⚠️ 區間需 > 0"]};
+  const redNeed=O+tick, bodyNeed=O+bodyRatio*range, strongNeed=L+strongK*range;
+  let cStar=Math.max(redNeed, bodyNeed, strongNeed); const notes=[];
+  if(rMode==="close_low"){ cStar=Math.max(cStar, L+minR); } else { if(range<minR) notes.push(`⚠️ 高-低：區間 ${range.toFixed(2)} < ${minR.toFixed(2)}`); }
+  return {cStar, notes};
+}
+
+function stage1(){
+  const O=val("open"), H=val("high"), L=val("low");
+  const opts={ bodyRatio:val("bodyRatio")||0.40, minR:val("minR")||20, strongK:val("strongK")||0.50, tick:val("tick")||1, rMode:rmode() };
+  const {cStar,notes}=computeCStar(O,H,L,opts);
+  $("cstar").textContent = (cStar==null? "—" : fmt(cStar));
+  if(cStar!=null && isFinite(H) && cStar>H){ $("tip").textContent = `需創新高 +${fmt(cStar-H)}`; }
+  else if(cStar!=null){ $("tip").textContent = "達標不需創新高"; }
+  else { $("tip").textContent = notes.join("；"); }
+}
+
+function stage2(){
+  const O=val("open"), H=val("high"), L=val("low"), C=val("close");
+  const bodyRatio=val("bodyRatio")||0.40, minR=val("minR")||20, strongK=val("strongK")||0.50, tick=val("tick")||1, RM=rmode();
+  const out=[];
+  if([O,H,L].some(v=>!isFinite(v))){ $("out").textContent="請先輸入 開/高/低"; return; }
+  if(!isFinite(C)){ $("out").textContent="請輸入『實際收盤價』"; return; }
+  const range=H-L; if(!(range>0)){ $("out").textContent="高低區間需 > 0"; return; }
+  const body=C-O, ratio=Math.abs(body)/range, redOk=(C>=O+tick), ratioOk=(C>=O+bodyRatio*range), strongOk=(C>=L+strongK*range);
+  let R, rOk;
+  if(RM==="close_low"){ R=C-L; rOk=(R>=minR); out.push(`R（收-低）=${fmt(R)}，下限=${fmt(minR)} → ${rOk?'✅':'❌'}`); }
+  else{ R=range; rOk=(R>=minR); out.push(`R（高-低）=${fmt(R)}，下限=${fmt(minR)} → ${rOk?'✅':'❌'}`); }
+  out.unshift(`區間=${fmt(range)}，實體=${fmt(body)}，實體比例=${(ratio*100).toFixed(2)}%`);
+  out.splice(1,0,`紅K檢查：${redOk?'✅':'❌'}（收 ≥ 開 + ${tick}）`);
+  out.splice(2,0,`實體比例：${ratioOk?'✅':'❌'}（收 ≥ 開 + ${Math.round(bodyRatio*100)}%×區間）`);
+  out.splice(3,0,`強K檢查：${strongOk?'✅':'❌'}（收 ≥ 低 + ${Math.round(strongK*100)}%×區間）`);
+  out.push("——————————————");
+  if(!(redOk&&ratioOk&&strongOk&&rOk)){ const miss=[]; if(!redOk)miss.push("紅K"); if(!ratioOk)miss.push("實體比例"); if(!strongOk)miss.push("強K"); if(!rOk)miss.push("R下限"); out.push(`⚠️ 未達標 → 『不做』，未過：${miss.join("、")}`); $("out").textContent=out.join("\n"); return; }
+  // Passed → TP/SL
+  const p=preset(); let tpM,slM,label;
+  if(p==="day"){ tpM=val("tpDay")||1.8; slM=val("slShared")||1.2; label=`${tpM}R（日盤）`; }
+  else if(p==="night"){ tpM=val("tpNight")||1.4; slM=val("slShared")||1.2; label=`${tpM}R（夜盤）`; }
+  else { tpM=val("tpCustom")||1.5; slM=val("slCustom")||1.0; label=`${tpM}R（自訂）`; }
+  const entry=C, R_used=(RM==="close_low")?(C-L):(H-L), tp=entry+tpM*R_used, sl=entry-slM*R_used;
+  out.push("✅ 條件皆符合"); out.push(`進場價（=收盤）：${fmt(entry)}`); out.push(`停利 = 進場 + ${label} = ${fmt(tp)}`); out.push(`停損 = 進場 − ${slM}R = ${fmt(sl)}`);
+  $("out").textContent = out.join("\n");
+}
+
+// Fallback manual buttons handled via onclick in HTML.
+
+// Init once
+stage1();
+</script>
+</body>
+</html>
